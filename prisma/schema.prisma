@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  passwordHash  String?
+  name          String
+  level         Int          @default(1)
+  currentXp     Int          @default(0)
+  totalXp       Int          @default(0)
+  rank          String       @default("E-Rank")
+  streak        Int          @default(0)
+  strStat       Int          @default(10)
+  endStat       Int          @default(10)
+  intStat       Int          @default(10)
+  disStat       Int          @default(10)
+  aurStat       Int          @default(10)
+  inPenaltyMode Boolean      @default(false)
+  difficulty    String       @default("NORMAL") // NORMAL | HARDCORE | RECOVERY
+  shields       Int          @default(1)        // streak shields: absorb one missed day (max 2, +1 per 7-day streak)
+  syncToken     String?      @unique            // webhook token for free phone step-sync apps (MacroDroid / iOS Shortcuts)
+  dailyLogs     DailyLog[]
+  weeklyStats   WeeklyStat[]
+  targets       CustomTarget[]
+  topics        TopicProgress[]
+  mocks         MockResult[]
+}
+
+// GATE syllabus progress. Topic definitions live in code (src/lib/gate/syllabus.ts); only status is stored.
+model TopicProgress {
+  id          String    @id @default(cuid())
+  userId      String
+  topicKey    String
+  status      String    @default("NEW") // NEW | NOTES | REV1 | REV2 | MASTERED
+  maxRank     Int       @default(0)     // highest status ever reached (0-4): one-time rewards, no XP farming
+  lastTouched DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, topicKey])
+}
+
+model MockResult {
+  id           String       @id @default(cuid())
+  userId       String
+  date         DateTime
+  name         String
+  score        Float
+  maxScore     Float        @default(100)
+  timeMins     Int?
+  subjectMarks Json?        // { "os": 7.5, "dbms": 9 }
+  mistakes     MockMistake[]
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, date])
+}
+
+model MockMistake {
+  id         String     @id @default(cuid())
+  mockId     String
+  subjectKey String
+  topicKey   String?
+  type       String     // CONCEPT | SILLY | TIME | GUESS
+  count      Int        @default(1)
+  note       String?    // error notebook takeaway
+  mock       MockResult @relation(fields: [mockId], references: [id], onDelete: Cascade)
+}
+
+// Editable targets the AI can change (pushups_target, run_km_target, gate_hours_target...)
+model CustomTarget {
+  id     String @id @default(cuid())
+  userId String
+  key    String
+  value  Float
+  user   User   @relation(fields: [userId], references: [id])
+  @@unique([userId, key])
+}
+
+model DailyLog {
+  id               String      @id @default(cuid())
+  userId           String
+  date             DateTime
+  isRestDay        Boolean     @default(false)
+  penalized        Boolean     @default(false)
+  quests           QuestItem[]
+  // Detailed logs
+  runDistanceKm    Float?
+  runDurationMins  Int?
+  runFatigue       Int?
+  stepCount        Int?
+  sleepHours       Float?
+  wakeTime         String?
+  gymSplit         String?
+  gymDurationMins  Int?
+  topLiftSummary   String?
+  gateSubject      String?
+  gateHours        Float?
+  pyqsSolved       Int?
+  focusRating      Int?
+  mealsChecked     Int         @default(0)
+  waterLiters      Float?
+  ateJunk          Boolean     @default(false)
+  reactionNote     String?
+  decisionNote     String?
+  tomorrowTarget   String?
+  selfControlScore Int?
+  sideQuestsDone   String[]
+  xpEarned         Int         @default(0)
+  user             User        @relation(fields: [userId], references: [id])
+  @@unique([userId, date])
+}
+
+model QuestItem {
+  id          String   @id @default(cuid())
+  dailyLogId  String
+  key         String?
+  sort        Int      @default(100)
+  title       String
+  description String?
+  category    String   // GYM | RUN | GATE | DIET | MINDSET | CUSTOM
+  linkedStat  String   // STR | END | INT | DIS | AUR
+  xpReward    Int      @default(20)
+  targetValue String?
+  subTasks    Json?    // structured subtasks for gate plan, diet meals, gym exercises
+  timed       Boolean  @default(false)
+  isMandatory Boolean  @default(true)
+  isCompleted Boolean  @default(false)
+  createdByAi Boolean  @default(false)
+  dailyLog    DailyLog @relation(fields: [dailyLogId], references: [id], onDelete: Cascade)
+  @@unique([dailyLogId, key])
+}
+
+model WeeklyStat {
+  id              String   @id @default(cuid())
+  userId          String
+  weekStartDate   DateTime
+  bodyWeightKg    Float?
+  waistInches     Float?
+  best5kTimeMins  Float?
+  benchMaxKg      Float?
+  squatMaxKg      Float?
+  deadliftMaxKg   Float?
+  pullupsMax      Int?
+  weeklyGateHours Float?
+  mockAccuracyPct Float?
+  calmnessScore   Int?
+  confidenceScore Int?
+  postureScore    Int?
+  neckIn          Float?
+  chestIn         Float?
+  armIn           Float?
+  bodyFatCheck    Int?
+  totalPyqs       Int?
+  mockScorePct    Float?
+  communicationScore Int?
+  groomingScore   Int?
+  user            User     @relation(fields: [userId], references: [id])
+  @@unique([userId, weekStartDate])
+}

@@ -1,0 +1,5 @@
+@tailwind base; @tailwind components; @tailwind utilities;
+body { background: #050811; color: #e5f6ff; font-family: Inter, sans-serif; }
+.sys-panel { border: 1px solid #00F0FF55; background: #0a1020; border-radius: 12px;
+  box-shadow: 0 0 18px #00F0FF22, inset 0 0 12px #3B82F611; }
+.sys-panel.penalty { border-color: #EF4444aa; box-shadow: 0 0 22px #EF444455; }
