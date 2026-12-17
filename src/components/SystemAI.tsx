@@ -23,6 +23,21 @@ export default function SystemAI({ onApplied }: { onApplied?: () => void }) {
   const [listening, setListening] = useState(false);
   const [voiceOut, setVoiceOut] = useState(true);
   const recRef = useRef<any>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      voicesRef.current = window.speechSynthesis.getVoices();
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", loadVoices);
+      window.speechSynthesis.cancel();
+      try { recRef.current?.stop(); } catch {}
+    };
+  }, []);
 
   const stopSpeak = () => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -30,19 +45,52 @@ export default function SystemAI({ onApplied }: { onApplied?: () => void }) {
     }
   };
 
-  const speak = (msg: string) => {
-    if (!voiceOut || typeof window === "undefined" || !("speechSynthesis" in window) || !msg.trim()) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(msg.replace(/[*_`#]/g, ""));
-    u.lang = "en-IN";
-    u.rate = 1.03;
-    window.speechSynthesis.speak(u);
+  // Unlock speechSynthesis synchronously during the click event so async API replies can speak reliably.
+  const primeSpeech = () => {
+    if (!voiceOut || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    } catch {}
   };
 
-  useEffect(() => () => {
-    stopSpeak();
-    try { recRef.current?.stop(); } catch {}
-  }, []);
+  const speak = (msg: string, force = false) => {
+    if ((!voiceOut && !force) || typeof window === "undefined" || !("speechSynthesis" in window) || !msg.trim()) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    synth.resume();
+
+    const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
+    const voice =
+      voices.find((v) => v.lang === "en-IN") ||
+      voices.find((v) => v.lang.startsWith("hi")) ||
+      voices.find((v) => v.lang.startsWith("en")) ||
+      voices[0];
+
+    const clean = msg.replace(/[*_`#[\]]/g, "").replace(/\s+/g, " ").trim();
+    // Chunk into <=180 char segments so Chrome/Android never cuts off long utterances.
+    const chunks = clean.match(/[^.!?]+[.!?]*/g)?.reduce<string[]>((acc, s) => {
+      const t = s.trim();
+      if (!t) return acc;
+      if (acc.length && acc[acc.length - 1].length + t.length < 180) acc[acc.length - 1] += ` ${t}`;
+      else acc.push(t);
+      return acc;
+    }, []) ?? [clean];
+
+    for (const part of chunks) {
+      const u = new SpeechSynthesisUtterance(part);
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang || "en-US";
+      u.rate = 1.02;
+      synth.speak(u);
+    }
+  };
+
+  const previewText = (p: Preview) =>
+    p.message?.trim() || (p.diff.length ? p.diff.map((d) => `${d.label}: ${d.after}`).join(". ") : "No changes detected.");
 
   const fail = (e: unknown) => {
     const m = e instanceof Error ? e.message : "Failed";
@@ -52,18 +100,19 @@ export default function SystemAI({ onApplied }: { onApplied?: () => void }) {
 
   function announcePreview(p: Preview) {
     setPreview(p);
-    const spoken = p.message?.trim() || (p.diff.length ? p.diff.map((d) => `${d.label}: ${d.after}`).join(". ") : "No changes detected.");
-    speak(spoken);
+    speak(previewText(p));
   }
 
   async function send() {
     if (listening) toggleMic();
+    primeSpeech();
     setBusy(true);
     try { announcePreview(await api("/api/ai/command", { command: text })); } catch (e) { fail(e); }
     setBusy(false);
   }
   async function runCoach() {
     if (listening) toggleMic();
+    primeSpeech();
     setBusy(true);
     try { announcePreview(await api("/api/ai/coach", {})); } catch (e) { fail(e); }
     setBusy(false);
@@ -156,7 +205,16 @@ export default function SystemAI({ onApplied }: { onApplied?: () => void }) {
             </>
           ) : (
             <div>
-              <p className="font-mono text-xs text-sys-cyan mb-2">[SYSTEM PREVIEW: PENDING CHANGES]</p>
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-mono text-xs text-sys-cyan">[SYSTEM PREVIEW: PENDING CHANGES]</p>
+                <button
+                  type="button"
+                  onClick={() => speak(previewText(preview), true)}
+                  className="font-mono text-[10px] border border-sys-cyan/50 text-sys-cyan rounded px-2 py-0.5 flex items-center gap-1"
+                >
+                  <Volume2 size={11} /> Speak
+                </button>
+              </div>
               <ul className="space-y-2">
                 {preview.diff.map((d, i) => (
                   <li key={i} className="border border-sys-cyan/40 rounded p-2 text-sm">

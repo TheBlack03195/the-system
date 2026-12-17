@@ -7,12 +7,14 @@ import { planFor } from "./gate/plan";
 import { gateSummary } from "./gate/summary";
 import { getExamAdvice } from "./gate/coach";
 import {
-  GYM_SCHEDULE,
   buildDietSubTasks,
   buildGateSubTasks,
   buildGymSubTasks,
+  resolveDiet,
+  resolveWorkouts,
   type QuestSubTask,
 } from "./workouts";
+import { rollDailyReward, type DailyReward } from "./rewards";
 
 export const DEFAULT_TARGETS: Record<string, number> = {
   run_km_target: 5,
@@ -23,15 +25,32 @@ export const DEFAULT_TARGETS: Record<string, number> = {
 };
 const STAT_FIELD = { STR: "strStat", END: "endStat", INT: "intStat", DIS: "disStat", AUR: "aurStat" } as const;
 
+export function resolvePlanFor(customPlan: unknown, dateStr: string): string | null {
+  if (customPlan && typeof customPlan === "object" && !Array.isArray(customPlan)) {
+    const v = (customPlan as Record<string, unknown>)[dateStr];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return planFor(dateStr);
+}
+
 export async function getTargets(userId: string) {
   const rows = await prisma.customTarget.findMany({ where: { userId } });
   return { ...DEFAULT_TARGETS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) } as Record<string, number>;
 }
 
 /** Quest templates for a day, derived from targets + difficulty mode + weekday gym workout + GATE schedule. */
-export function questSpecs(t: Record<string, number>, mode: Difficulty, planTask: string | null = null, dayOfWeek = 1) {
+export function questSpecs(
+  t: Record<string, number>,
+  mode: Difficulty,
+  planTask: string | null = null,
+  dayOfWeek = 1,
+  customWorkouts?: unknown,
+  customDiet?: unknown
+) {
   const rec = mode === "RECOVERY", hard = mode === "HARDCORE", isRecoveryDay = dayOfWeek === 0;
-  const workout = GYM_SCHEDULE[dayOfWeek] ?? GYM_SCHEDULE[1];
+  const workouts = resolveWorkouts(customWorkouts);
+  const meals = resolveDiet(customDiet);
+  const workout = workouts[dayOfWeek] ?? workouts[1];
   const hrs = t.gate_hours_target; // exact: user/AI-set targets are never silently altered
   const gm = isRecoveryDay ? Math.min(25, t.gym_min_target) : rec ? Math.min(30, t.gym_min_target) : hard ? t.gym_min_target + 15 : t.gym_min_target;
   const gymTitle = isRecoveryDay
@@ -72,7 +91,7 @@ export function questSpecs(t: Record<string, number>, mode: Difficulty, planTask
       `${gm}`,
       true,
       `${workout.split}: check off exercises below & run workout timer for 100% XP (40% without timer).`,
-      buildGymSubTasks(dayOfWeek)
+      buildGymSubTasks(dayOfWeek, workouts)
     ),
     s(
       "gate",
@@ -87,14 +106,14 @@ export function questSpecs(t: Record<string, number>, mode: Difficulty, planTask
     ),
     s(
       "diet",
-      "Clean Diet Protocol (3 Meals)",
+      `Clean Diet Protocol (${meals.length} Meals)`,
       "DIET",
       "STR+DIS",
       20,
-      "3",
+      `${meals.length}`,
       true,
-      "Complete Morning, Evening & Night meals with zero junk food. Run meal timer for 100% XP.",
-      buildDietSubTasks()
+      "Complete your clean meals with zero junk food. Run meal timer for 100% XP.",
+      buildDietSubTasks(meals)
     ),
     s(
       "log",
@@ -179,7 +198,14 @@ export async function ensureDay(userId: string, date: Date) {
       data: { syncToken: crypto.randomBytes(16).toString("hex") },
     });
   }
-  const specs = questSpecs(await getTargets(userId), user.difficulty as Difficulty, planFor(ymd(date)), date.getUTCDay());
+  const specs = questSpecs(
+    await getTargets(userId),
+    user.difficulty as Difficulty,
+    resolvePlanFor(user.customPlan, ymd(date)),
+    date.getUTCDay(),
+    user.customWorkouts,
+    user.customDiet
+  );
   const log = await prisma.dailyLog.upsert({ where: { userId_date: { userId, date } }, create: { userId, date }, update: {}, include: { quests: true } });
 
   const ops: Prisma.PrismaPromise<unknown>[] = [];
@@ -227,7 +253,7 @@ export async function ensureDay(userId: string, date: Date) {
       // Populate subtasks if missing, or refresh template if nothing has been checked yet and length/titles differ
       const sameShape =
         existingSubs.length === s.subTasks.length &&
-        existingSubs.every((st, idx) => st.title === s.subTasks![idx].title);
+        existingSubs.every((st, idx) => st.title === s.subTasks![idx].title && st.detail === s.subTasks![idx].detail);
       if (!existingSubs.length || (!anyDone && !sameShape)) {
         patch.subTasks = s.subTasks as unknown as Prisma.InputJsonValue;
       }
@@ -245,30 +271,52 @@ export async function getState(userId: string) {
   const today = istDay();
   const weekStart = istDay(-today.getUTCDay());
   const targets = await getTargets(userId);
-  const [{ user, log }, gate, advisories, restDaysThisWeek] = await Promise.all([
+  const [{ user, log }, gate, advisories, restDaysThisWeek, recentLogs] = await Promise.all([
     ensureDay(userId, today),
     gateSummary(userId),
     getExamAdvice(userId, targets),
     prisma.dailyLog.count({ where: { userId, date: { gte: weekStart, lte: today }, isRestDay: true } }),
+    prisma.dailyLog.findMany({
+      where: { userId, date: { gte: istDay(-6), lte: today } },
+      orderBy: { date: "asc" },
+      select: { date: true, xpEarned: true, isRestDay: true, penalized: true },
+    }),
   ]);
-  const workout = GYM_SCHEDULE[today.getUTCDay()] ?? GYM_SCHEDULE[1];
+  const workouts = resolveWorkouts(user.customWorkouts);
+  const workout = workouts[today.getUTCDay()] ?? workouts[1];
+  const customPlanToday = resolvePlanFor(user.customPlan, ymd(today));
+  const weekMap = new Map(recentLogs.map((l) => [ymd(l.date), l]));
+  const weekHistory = Array.from({ length: 7 }, (_, i) => {
+    const d = ymd(istDay(i - 6));
+    const entry = weekMap.get(d);
+    return {
+      day: d.slice(5),
+      xp: entry?.xpEarned ?? 0,
+      rest: entry?.isRestDay ?? false,
+      penalized: entry?.penalized ?? false,
+    };
+  });
+
   return {
     date: ymd(today),
     isRestDay: log.isRestDay,
     restDaysThisWeek,
+    dailyClearClaimed: log.dailyClearClaimed,
+    rewardData: log.rewardData as DailyReward | null,
     stepCount: log.stepCount,
     sleepHours: log.sleepHours,
     wakeTime: log.wakeTime,
     todaySplit: workout.split,
     syncToken: user.syncToken,
     targets,
+    weekHistory,
     user: {
       name: user.name, level: user.level, currentXp: user.currentXp, totalXp: user.totalXp, rank: user.rank,
       streak: user.streak, shields: user.shields, inPenaltyMode: user.inPenaltyMode, difficulty: user.difficulty,
       stats: { STR: user.strStat, END: user.endStat, INT: user.intStat, DIS: user.disStat, AUR: user.aurStat },
     },
     quests: log.quests,
-    gate,
+    gate: { ...gate, planToday: customPlanToday },
     advisories,
   };
 }
@@ -348,7 +396,47 @@ export async function completeQuest(userId: string, questId: string, input: Reco
     } }),
     ...(pen ? [prisma.questItem.deleteMany({ where: { dailyLogId: q.dailyLogId, category: "PENALTY", isCompleted: false, id: { not: q.id } } })] : []),
   ]);
-  return { xp, levelsGained: r.levelsGained, level: r.level, timed };
+
+  let totalAwardedXp = xp;
+  let finalLevel = r.level;
+  let totalLevelsGained = r.levelsGained;
+  let dailyReward: DailyReward | null = null;
+
+  if (q.isMandatory && !pen && !q.dailyLog.dailyClearClaimed) {
+    const remaining = await prisma.questItem.count({
+      where: { dailyLogId: q.dailyLogId, isMandatory: true, isCompleted: false, category: { not: "PENALTY" } },
+    });
+    if (remaining === 0) {
+      const { reward, shieldBonus } = rollDailyReward(ymd(q.dailyLog.date), user.shields);
+      const r2 = applyXp({ level: r.level, currentXp: r.currentXp, totalXp: r.totalXp }, 25);
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: userId },
+          data: {
+            level: r2.level,
+            currentXp: r2.currentXp,
+            totalXp: r2.totalXp,
+            rank: r2.rank,
+            ...(shieldBonus ? { shields: Math.min(2, user.shields + shieldBonus) } : {}),
+          },
+        }),
+        prisma.dailyLog.update({
+          where: { id: q.dailyLogId },
+          data: {
+            dailyClearClaimed: true,
+            rewardData: reward as unknown as Prisma.InputJsonValue,
+            xpEarned: { increment: 25 },
+          },
+        }),
+      ]);
+      totalAwardedXp += 25;
+      finalLevel = r2.level;
+      totalLevelsGained += r2.levelsGained;
+      dailyReward = reward;
+    }
+  }
+
+  return { xp: totalAwardedXp, levelsGained: totalLevelsGained, level: finalLevel, timed, dailyReward };
 }
 
 /** Persist QuestItem.subTasks (GATE plan blocks, 3 diet meals, gym exercises) & auto-complete GATE when all blocks finish. */

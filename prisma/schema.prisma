@@ -24,13 +24,16 @@ model User {
   aurStat       Int          @default(10)
   inPenaltyMode Boolean      @default(false)
   difficulty    String       @default("NORMAL") // NORMAL | HARDCORE | RECOVERY
-  shields       Int          @default(1)        // streak shields: absorb one missed day (max 2, +1 per 7-day streak)
-  syncToken     String?      @unique            // webhook token for free phone step-sync apps (MacroDroid / iOS Shortcuts)
-  dailyLogs     DailyLog[]
-  weeklyStats   WeeklyStat[]
-  targets       CustomTarget[]
-  topics        TopicProgress[]
-  mocks         MockResult[]
+  shields        Int          @default(1)        // streak shields: absorb one missed day (max 2, +1 per 7-day streak)
+  syncToken      String?      @unique            // webhook token for free phone step-sync apps (MacroDroid / iOS Shortcuts)
+  customWorkouts Json?                           // admin overrides for 7-day gym workout schedule
+  customDiet     Json?                           // admin overrides for 3 clean diet meals
+  customPlan     Json?                           // admin overrides for GATE daily schedule { "YYYY-MM-DD": "task" }
+  dailyLogs      DailyLog[]
+  weeklyStats    WeeklyStat[]
+  targets        CustomTarget[]
+  topics         TopicProgress[]
+  mocks          MockResult[]
 }
 
 // GATE syllabus progress. Topic definitions live in code (src/lib/gate/syllabus.ts); only status is stored.
@@ -81,36 +84,38 @@ model CustomTarget {
 }
 
 model DailyLog {
-  id               String      @id @default(cuid())
-  userId           String
-  date             DateTime
-  isRestDay        Boolean     @default(false)
-  penalized        Boolean     @default(false)
-  quests           QuestItem[]
+  id                String      @id @default(cuid())
+  userId            String
+  date              DateTime
+  isRestDay         Boolean     @default(false)
+  penalized         Boolean     @default(false)
+  dailyClearClaimed Boolean     @default(false)
+  rewardData        Json?
+  quests            QuestItem[]
   // Detailed logs
-  runDistanceKm    Float?
-  runDurationMins  Int?
-  runFatigue       Int?
-  stepCount        Int?
-  sleepHours       Float?
-  wakeTime         String?
-  gymSplit         String?
-  gymDurationMins  Int?
-  topLiftSummary   String?
-  gateSubject      String?
-  gateHours        Float?
-  pyqsSolved       Int?
-  focusRating      Int?
-  mealsChecked     Int         @default(0)
-  waterLiters      Float?
-  ateJunk          Boolean     @default(false)
-  reactionNote     String?
-  decisionNote     String?
-  tomorrowTarget   String?
-  selfControlScore Int?
-  sideQuestsDone   String[]
-  xpEarned         Int         @default(0)
-  user             User        @relation(fields: [userId], references: [id])
+  runDistanceKm     Float?
+  runDurationMins   Int?
+  runFatigue        Int?
+  stepCount         Int?
+  sleepHours        Float?
+  wakeTime          String?
+  gymSplit          String?
+  gymDurationMins   Int?
+  topLiftSummary    String?
+  gateSubject       String?
+  gateHours         Float?
+  pyqsSolved        Int?
+  focusRating       Int?
+  mealsChecked      Int         @default(0)
+  waterLiters       Float?
+  ateJunk           Boolean     @default(false)
+  reactionNote      String?
+  decisionNote      String?
+  tomorrowTarget    String?
+  selfControlScore  Int?
+  sideQuestsDone    String[]
+  xpEarned          Int         @default(0)
+  user              User        @relation(fields: [userId], references: [id])
   @@unique([userId, date])
 }
 

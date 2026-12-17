@@ -105,8 +105,28 @@ export const DIET_MEALS: { id: string; title: string; detail: string }[] = [
   { id: "night", title: "Night Meal", detail: "Roti + Rice + Dal + Non-Veg" },
 ];
 
-export function buildGymSubTasks(dayOfWeek: number): QuestSubTask[] {
-  const w = GYM_SCHEDULE[dayOfWeek] ?? GYM_SCHEDULE[1];
+export function resolveWorkouts(custom: unknown): DayWorkout[] {
+  if (!Array.isArray(custom) || custom.length !== 7) return GYM_SCHEDULE;
+  return GYM_SCHEDULE.map((def, i) => {
+    const c = custom[i] as Partial<DayWorkout> | undefined;
+    if (!c || typeof c.dayName !== "string" || !Array.isArray(c.exercises)) return def;
+    return {
+      dayName: c.dayName,
+      split: typeof c.split === "string" ? c.split : c.dayName,
+      exercises: c.exercises.filter((e): e is [string, string] => Array.isArray(e) && e.length >= 2).map(([a, b]) => [String(a), String(b)]),
+    };
+  });
+}
+
+export function resolveDiet(custom: unknown): { id: string; title: string; detail: string }[] {
+  if (!Array.isArray(custom) || !custom.length) return DIET_MEALS;
+  return custom
+    .filter((m): m is { id?: string; title: string; detail: string } => Boolean(m && typeof m.title === "string"))
+    .map((m, i) => ({ id: m.id || `meal_${i}`, title: m.title, detail: String(m.detail ?? "") }));
+}
+
+export function buildGymSubTasks(dayOfWeek: number, schedule: DayWorkout[] = GYM_SCHEDULE): QuestSubTask[] {
+  const w = schedule[dayOfWeek] ?? schedule[1];
   return w.exercises.map(([title, detail], i) => ({
     id: `ex_${i}`,
     title,
@@ -115,8 +135,8 @@ export function buildGymSubTasks(dayOfWeek: number): QuestSubTask[] {
   }));
 }
 
-export function buildDietSubTasks(): QuestSubTask[] {
-  return DIET_MEALS.map((m) => ({
+export function buildDietSubTasks(meals = DIET_MEALS): QuestSubTask[] {
+  return meals.map((m) => ({
     id: m.id,
     title: m.title,
     detail: m.detail,

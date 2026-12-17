@@ -5,6 +5,7 @@ export const GET = () => withUser((uid) => prisma.dailyLog.findMany({
   where: { userId: uid, date: { gte: istDay(-200) } }, orderBy: { date: "desc" },
   select: {
     date: true, xpEarned: true, penalized: true, isRestDay: true,
+    dailyClearClaimed: true, rewardData: true,
     runDistanceKm: true, runDurationMins: true, runFatigue: true, stepCount: true,
     sleepHours: true, wakeTime: true,
     gymSplit: true, gymDurationMins: true, topLiftSummary: true,

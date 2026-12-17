@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
-const PROTECTED = ["/dashboard", "/gate", "/stats", "/logs"];
+const PROTECTED = ["/dashboard", "/gate", "/physical", "/admin", "/stats", "/logs"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -22,5 +22,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/gate/:path*", "/stats/:path*", "/logs/:path*"],
+  matcher: ["/dashboard/:path*", "/gate/:path*", "/physical/:path*", "/admin/:path*", "/stats/:path*", "/logs/:path*"],
 };

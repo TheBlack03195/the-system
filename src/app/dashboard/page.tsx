@@ -2,15 +2,17 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, BookOpen, Copy, Flame, Footprints, Moon, Settings, Shield, Skull, Sun, X } from "lucide-react";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
+import { AlertTriangle, BookOpen, Copy, Flame, Footprints, Moon, Settings, Shield, Skull, Sun, Trophy, X } from "lucide-react";
+import { Bar, BarChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { rankForLevel, xpNeeded, type Stat } from "@/lib/xp";
 import { api } from "@/lib/client";
 import type { QuestSubTask } from "@/lib/workouts";
+import type { DailyReward } from "@/lib/rewards";
 import SystemAI from "@/components/SystemAI";
 import Reflection from "@/components/Reflection";
 import FocusTimer from "@/components/FocusTimer";
 import QuestRow, { type QuestData } from "@/components/QuestRow";
+import RewardCard from "@/components/RewardCard";
 
 interface GateSummary {
   examDate: string; daysLeft: number; phase: string; planToday: string | null;
@@ -23,12 +25,15 @@ interface State {
   date: string;
   isRestDay: boolean;
   restDaysThisWeek?: number;
+  dailyClearClaimed?: boolean;
+  rewardData?: DailyReward | null;
   stepCount?: number | null;
   sleepHours?: number | null;
   wakeTime?: string | null;
   todaySplit?: string;
   syncToken?: string | null;
   targets?: Record<string, number>;
+  weekHistory?: { day: string; xp: number; rest: boolean; penalized: boolean }[];
   user: { name: string; level: number; currentXp: number; rank: string; streak: number; shields: number; inPenaltyMode: boolean; difficulty: string; stats: Record<Stat, number> };
   quests: QuestData[];
   gate: GateSummary;
@@ -40,6 +45,7 @@ export default function Dashboard() {
   const [loadErr, setLoadErr] = useState("");
   const [toast, setToast] = useState<{ m: string; bad?: boolean } | null>(null);
   const [levelUp, setLevelUp] = useState<number | null>(null);
+  const [rewardModal, setRewardModal] = useState<DailyReward | null>(null);
   const [reflect, setReflect] = useState(false);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -69,23 +75,25 @@ export default function Dashboard() {
 
   async function complete(q: QuestData, input: Record<string, unknown> = {}) {
     try {
-      const r = await api<{ xp: number; levelsGained: number; level: number; timed?: boolean; state: State }>("/api/quests/complete", { questId: q.id, input });
+      const r = await api<{ xp: number; levelsGained: number; level: number; timed?: boolean; dailyReward?: DailyReward | null; state: State }>("/api/quests/complete", { questId: q.id, input });
       syncFromState(r.state);
       const modeTag = q.isMandatory && q.category !== "PENALTY" ? (r.timed ? " · 100% TIMED" : " · 40% TICK") : "";
       flash(q.category === "PENALTY" ? "PENALTY CLEARED. SYSTEM UNLOCKED" : `SYSTEM NOTIFICATION: ${q.isMandatory ? "DAILY" : "SIDE"} QUEST COMPLETED +${r.xp} XP${modeTag}`);
+      if (r.dailyReward) setRewardModal(r.dailyReward);
       if (r.levelsGained) setLevelUp(r.level);
     } catch (e) { flash((e as Error).message, true); }
   }
 
   async function saveSubTasks(q: QuestData, subTasks: QuestSubTask[]) {
     try {
-      const r = await api<{ autoCompleted: boolean; xp: number; levelsGained: number; level: number; timed: boolean; state: State }>("/api/quests/subtask", {
+      const r = await api<{ autoCompleted: boolean; xp: number; levelsGained: number; level: number; timed: boolean; dailyReward?: DailyReward | null; state: State }>("/api/quests/subtask", {
         questId: q.id,
         subTasks,
       });
       syncFromState(r.state);
       if (r.autoCompleted) {
         flash(`GATE DEEP WORK AUTO-COMPLETED +${r.xp} XP (${r.timed ? "100% TIMED" : "40% TICK"})`);
+        if (r.dailyReward) setRewardModal(r.dailyReward);
         if (r.levelsGained) setLevelUp(r.level);
       }
     } catch (e) { flash((e as Error).message, true); }
@@ -183,8 +191,10 @@ export default function Dashboard() {
         </div>
         <nav className="flex flex-wrap items-center gap-3 mt-2 text-xs font-mono text-sys-cyan">
           <Link href="/gate">GATE</Link>
+          <Link href="/physical">PHYSICAL</Link>
           <Link href="/stats">BOSS FIGHT</Link>
           <Link href="/logs">ARCHIVE</Link>
+          <Link href="/admin">ADMIN</Link>
           <button onClick={toggleRest} title={`Rest days used this week: ${s.restDaysThisWeek ?? 0}`}
             className={`flex items-center gap-1 px-2 py-0.5 rounded border ${s.isRestDay ? "border-amber-400 text-amber-300 bg-amber-400/10" : "border-slate-700 opacity-75 hover:opacity-100"}`}>
             <Sun size={11} />{s.isRestDay ? "REST: ON" : `REST (${s.restDaysThisWeek ?? 0}/wk)`}
@@ -195,6 +205,17 @@ export default function Dashboard() {
           <button onClick={logout} className="ml-auto opacity-60">LOGOUT</button>
         </nav>
       </header>
+
+      {s.rewardData && (
+        <section className="sys-panel border-emerald-400/60 p-3 flex items-center justify-between gap-2 text-xs font-mono">
+          <span className="text-emerald-400 flex items-center gap-1.5">
+            <Trophy size={14} /> 5/5 DAILY CLEAR UNLOCKED: {s.rewardData.title} ({s.rewardData.rarity})
+          </span>
+          <button onClick={() => setRewardModal(s.rewardData!)} className="bg-emerald-400 text-black rounded px-3 py-1">
+            View Reward Card
+          </button>
+        </section>
+      )}
 
       {s.isRestDay && (
         <section className="sys-panel border-amber-400/60 p-3 text-xs font-mono text-amber-300">
@@ -285,9 +306,23 @@ export default function Dashboard() {
 
       <div className="grid md:grid-cols-3 gap-4">
         <section className={panel}>
-          <h2 className="font-mono text-xs text-sys-cyan mb-2">STATUS</h2>
-          <div className="h-52"><ResponsiveContainer><RadarChart data={radar}><PolarGrid stroke="#3B82F655" /><PolarAngleAxis dataKey="stat" tick={{ fill: "#00F0FF", fontSize: 12 }} /><Radar dataKey="value" stroke="#00F0FF" fill="#00F0FF" fillOpacity={0.3} /></RadarChart></ResponsiveContainer></div>
+          <h2 className="font-mono text-xs text-sys-cyan mb-2">STATUS & 7D MOMENTUM</h2>
+          <div className="h-44"><ResponsiveContainer><RadarChart data={radar}><PolarGrid stroke="#3B82F655" /><PolarAngleAxis dataKey="stat" tick={{ fill: "#00F0FF", fontSize: 11 }} /><Radar dataKey="value" stroke="#00F0FF" fill="#00F0FF" fillOpacity={0.3} /></RadarChart></ResponsiveContainer></div>
           <div className="grid grid-cols-5 text-center font-mono text-sm">{radar.map((r) => <div key={r.stat}><p className="text-[10px] opacity-60">{r.stat}</p>{r.value}</div>)}</div>
+          {s.weekHistory && (
+            <div className="mt-3 pt-2 border-t border-slate-800">
+              <p className="font-mono text-[10px] opacity-60 mb-1">7-DAY XP OUTPUT</p>
+              <div className="h-20">
+                <ResponsiveContainer>
+                  <BarChart data={s.weekHistory}>
+                    <XAxis dataKey="day" stroke="#64748b" fontSize={9} tickLine={false} axisLine={false} />
+                    <Tooltip contentStyle={{ background: "#0a1020", border: "1px solid #00F0FF55", fontSize: "11px" }} />
+                    <Bar dataKey="xp" fill="#00F0FF" radius={[2, 2, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
         </section>
         <section className={panel}>
           <h2 className="font-mono text-xs text-sys-cyan mb-2">DAILY QUESTS ({mandatoryDone}/5)</h2>
@@ -327,6 +362,7 @@ export default function Dashboard() {
             syncFromState(r.state);
             setReflect(false);
             flash(`NIGHT LOG COMPLETE +${r.xp} XP${r.timed ? " · 100% TIMED" : " · 40% QUICK"}`);
+            if (r.dailyReward) setRewardModal(r.dailyReward);
             if (r.levelsGained) setLevelUp(r.level);
           }}
         />
@@ -390,6 +426,15 @@ export default function Dashboard() {
 
       <AnimatePresence>
         {toast && <motion.div initial={{ y: -40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }} className={`fixed top-4 left-1/2 -translate-x-1/2 sys-panel px-4 py-2 font-mono text-xs z-[60] ${toast.bad ? "text-sys-red penalty" : "text-sys-cyan"}`}>[{toast.m}]</motion.div>}
+        {rewardModal && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/75 grid place-items-center z-[65] p-4" onClick={() => setRewardModal(null)}>
+            <motion.div initial={{ scale: 0.8 }} animate={{ scale: 1 }} className="w-full max-w-sm space-y-3" onClick={(e) => e.stopPropagation()}>
+              <p className="font-mono text-center text-xs text-emerald-400">[5/5 DAILY CLEAR · MYSTERY REWARD DROPPED!]</p>
+              <RewardCard reward={rewardModal} />
+              <button onClick={() => setRewardModal(null)} className="w-full bg-sys-cyan text-black rounded p-2 text-xs font-mono">CLAIM & CLOSE</button>
+            </motion.div>
+          </motion.div>
+        )}
         {levelUp && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/70 grid place-items-center z-[60]" onClick={() => setLevelUp(null)}>
             <motion.div initial={{ scale: 0.7 }} animate={{ scale: 1 }} className="sys-panel p-8 text-center"><p className="font-mono text-sys-cyan">[SYSTEM NOTIFICATION]</p><p className="text-2xl font-bold mt-2">LEVEL UP!</p><p className="font-mono mt-1">YOU HAVE REACHED LEVEL {levelUp}</p></motion.div>

@@ -26,7 +26,8 @@ async function resolveUser(token: string | null) {
 }
 
 async function handleScalar(userId: string, rawSteps: unknown) {
-  const steps = Math.round(Number(rawSteps));
+  const cleaned = typeof rawSteps === "string" ? rawSteps.replace(/,/g, "").trim() : rawSteps;
+  const steps = Math.round(Number(cleaned));
   if (!Number.isFinite(steps) || steps < 0 || steps > 200_000) {
     return NextResponse.json({ error: "Invalid steps count" }, { status: 400 });
   }

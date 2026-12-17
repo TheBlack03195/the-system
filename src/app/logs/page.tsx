@@ -2,9 +2,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/client";
+import type { DailyReward } from "@/lib/rewards";
+import RewardCard from "@/components/RewardCard";
 
 interface L {
   date: string; xpEarned: number; penalized: boolean; isRestDay: boolean;
+  dailyClearClaimed: boolean; rewardData: DailyReward | null;
   runDistanceKm: number | null; runDurationMins: number | null; runFatigue: number | null; stepCount: number | null;
   sleepHours: number | null; wakeTime: string | null;
   gymSplit: string | null; gymDurationMins: number | null; topLiftSummary: string | null;
@@ -32,6 +35,8 @@ export default function Logs() {
     });
   }, [logs]);
 
+  const rewards = logs.map((l) => l.rewardData).filter((r): r is DailyReward => Boolean(r));
+
   const entries = logs.filter((l) => {
     const hasReflect = !!(l.reactionNote || l.decisionNote || l.tomorrowTarget);
     const hasMetrics = !!(l.runDistanceKm || l.stepCount || l.gymDurationMins || l.gateHours || l.sleepHours || l.xpEarned > 0);
@@ -47,8 +52,16 @@ export default function Logs() {
       <section className="sys-panel p-4 overflow-x-auto">
         <h2 className="font-mono text-sys-cyan text-sm mb-3">QUEST HISTORY</h2>
         <div className="grid grid-rows-7 grid-flow-col gap-1 w-max">{cells.map((c, i) => <div key={i} title={c.t} className={`w-3 h-3 rounded-sm ${c.c}`} />)}</div>
-        <p className="text-[10px] mt-2 opacity-60"><span className="text-emerald-500">■</span> 100 XP · <span className="text-yellow-400">■</span> partial · <span className="text-sky-400">■</span> rest · <span className="text-sys-red">■</span> penalty</p>
+        <p className="text-[10px] mt-2 opacity-60"><span className="text-emerald-500">■</span> 100+ XP · <span className="text-yellow-400">■</span> partial · <span className="text-sky-400">■</span> rest · <span className="text-sys-red">■</span> penalty</p>
       </section>
+      {rewards.length > 0 && (
+        <section className="sys-panel p-4 space-y-3">
+          <h2 className="font-mono text-sys-cyan text-sm">UNLOCKED DAILY REWARD CARDS ({rewards.length})</h2>
+          <div className="grid md:grid-cols-2 gap-3">
+            {rewards.slice(0, 6).map((r, i) => <RewardCard key={`${r.date}-${i}`} reward={r} />)}
+          </div>
+        </section>
+      )}
       <section className="sys-panel p-4 space-y-3">
         <div className="flex flex-wrap gap-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search reflections, subjects, lifts…" className="flex-1 bg-slate-900 border border-slate-700 rounded p-2 text-sm" />
